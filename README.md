@@ -71,4 +71,4 @@ Berikut adalah linimasa pengembangan backend **Readoir API** berdasarkan riwayat
 - **Dokumentasi Awal Proyek** ( `2ed248b` ) : Penambahan `README.md` dan pencatatan progres mingguan hingga Minggu 12.
 
 ### 📅 Minggu 13 (10 Desember – 16 Desember 2026)
-- **Implementasi Modul Category Management & Digital Library** : Pembuatan endpoint CRUDS `categories` (`categoryController.js`, `categoryRoutes.js`), CRUDS `books` beserta relasi `book_categories` dan integrasi proxy **Google Books API** (`bookController.js`, `bookRoutes.js`), serta perbaikan tipe parameter PostgreSQL (`$7::varchar`). *(Lengkapi hash commit setelah push.)*
+- **Implementasi Modul Category Management & Digital Library** ( `bf54d35` , `9273f89` , `b375bd2` ) : Pembuatan endpoint CRUDS `categories` (`categoryController.js`, `categoryRoutes.js`), CRUDS `books` beserta relasi `book_categories` dan integrasi proxy **Google Books API** (`bookController.js`, `bookRoutes.js`), serta pemasangan route pada `src/app.js`.
