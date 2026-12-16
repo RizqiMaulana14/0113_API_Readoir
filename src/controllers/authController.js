@@ -1,5 +1,5 @@
 const bcrypt = require('bcryptjs');
-const db = require('../config/db');
+const { User } = require('../models');
 const {
   signAccessToken,
   signRefreshToken,
@@ -47,11 +47,11 @@ const register = async (req, res, next) => {
       });
     }
 
-    const existing = await db.query(
-      'SELECT id_user FROM users WHERE email = $1',
-      [email]
-    );
-    if (existing.rows.length > 0) {
+    const existing = await User.findOne({
+      where: { email },
+      attributes: ['id_user'],
+    });
+    if (existing) {
       return res.status(409).json({
         success: false,
         message: 'Email sudah terdaftar, silakan gunakan email lain',
@@ -59,19 +59,31 @@ const register = async (req, res, next) => {
     }
 
     const hashedPassword = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
-    const result = await db.query(
-      `INSERT INTO users (nama, email, password)
-       VALUES ($1, $2, $3)
-       RETURNING id_user, nama, email`,
-      [nama, email, hashedPassword]
-    );
+    const created = await User.create({
+      nama,
+      email,
+      password: hashedPassword,
+    });
 
     return res.status(201).json({
       success: true,
       message: 'Registrasi akun berhasil',
-      data: result.rows[0],
+      data: {
+        id_user: created.id_user,
+        nama: created.nama,
+        email: created.email,
+      },
     });
   } catch (err) {
+    if (
+      err.name === 'SequelizeUniqueConstraintError' ||
+      (err.parent && err.parent.code === '23505')
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: 'Email sudah terdaftar, silakan gunakan email lain',
+      });
+    }
     return next(err);
   }
 };
@@ -99,19 +111,18 @@ const login = async (req, res, next) => {
       });
     }
 
-    const result = await db.query(
-      'SELECT id_user, nama, email, password FROM users WHERE email = $1',
-      [email]
-    );
+    const userRow = await User.findOne({
+      where: { email },
+      attributes: ['id_user', 'nama', 'email', 'password'],
+    });
 
-    if (result.rows.length === 0) {
+    if (!userRow) {
       return res.status(401).json({
         success: false,
         message: 'Email atau password salah',
       });
     }
 
-    const userRow = result.rows[0];
     const isPasswordMatch = await bcrypt.compare(password, userRow.password);
     if (!isPasswordMatch) {
       return res.status(401).json({
@@ -167,19 +178,18 @@ const refresh = async (req, res, next) => {
       });
     }
 
-    const result = await db.query(
-      'SELECT id_user, nama, email FROM users WHERE id_user = $1',
-      [decoded.id_user]
-    );
+    const userRow = await User.findByPk(decoded.id_user, {
+      attributes: ['id_user', 'nama', 'email'],
+    });
 
-    if (result.rows.length === 0) {
+    if (!userRow) {
       return res.status(401).json({
         success: false,
         message: 'Pengguna tidak ditemukan',
       });
     }
 
-    const user = result.rows[0];
+    const user = userRow.toJSON();
     const newAccessToken = signAccessToken(user);
     const newRefreshToken = signRefreshToken(user);
 
@@ -205,12 +215,11 @@ const logout = async (req, res) => {
 
 const getProfile = async (req, res, next) => {
   try {
-    const result = await db.query(
-      'SELECT id_user, nama, email FROM users WHERE id_user = $1',
-      [req.user.id_user]
-    );
+    const user = await User.findByPk(req.user.id_user, {
+      attributes: ['id_user', 'nama', 'email'],
+    });
 
-    if (result.rows.length === 0) {
+    if (!user) {
       return res.status(404).json({
         success: false,
         message: 'Pengguna tidak ditemukan',
@@ -219,7 +228,7 @@ const getProfile = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      data: result.rows[0],
+      data: user.toJSON(),
     });
   } catch (err) {
     return next(err);

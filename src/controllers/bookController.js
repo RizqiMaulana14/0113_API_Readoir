@@ -1,4 +1,11 @@
-const db = require('../config/db');
+const { Op } = require('sequelize');
+const {
+  Book,
+  Category,
+  Review,
+  JournalEntry,
+  sequelize,
+} = require('../models');
 
 const VALID_STATUSES = [
   'Want to Read',
@@ -36,6 +43,28 @@ const parseCategoryIds = (raw) => {
     return NaN;
   }
   return [...new Set(parsed)];
+};
+
+const formatBookResponse = (bookInstance) => {
+  const book = bookInstance.toJSON();
+  const totalPages = book.jumlah_halaman || 0;
+  const lastPage = book.halaman_terakhir || 0;
+  const persentaseProgres =
+    totalPages > 0
+      ? Math.min(100, Math.round((lastPage / totalPages) * 100))
+      : 0;
+
+  const categories = Array.isArray(book.categories)
+    ? [...book.categories].sort((a, b) =>
+        a.nama_kategori.localeCompare(b.nama_kategori)
+      )
+    : [];
+
+  return {
+    ...book,
+    persentase_progres: persentaseProgres,
+    categories,
+  };
 };
 
 const validateBookInput = (body, defaultStatus = 'Want to Read') => {
@@ -127,73 +156,72 @@ const validateBookInput = (body, defaultStatus = 'Want to Read') => {
   };
 };
 
-const fetchBookByIdWithRelations = async (queryable, idBook, idUser) => {
-  const result = await queryable.query(
-    `SELECT
-       b.id_book,
-       b.judul,
-       b.penulis,
-       b.penerbit,
-       b.tahun_terbit,
-       b.jumlah_halaman,
-       b.bahasa,
-       b.status_baca,
-       b.cover_url,
-       TO_CHAR(b.tanggal_selesai, 'YYYY-MM-DD') AS tanggal_selesai,
-       b.halaman_terakhir,
-       b.id_user,
-       CASE
-         WHEN b.jumlah_halaman > 0
-         THEN LEAST(100, ROUND((b.halaman_terakhir::numeric / b.jumlah_halaman) * 100)::int)
-         ELSE 0
-       END AS persentase_progres,
-       COALESCE(
-         json_agg(
-           json_build_object(
-             'id_category', c.id_category,
-             'nama_kategori', c.nama_kategori
-           )
-           ORDER BY c.nama_kategori
-         ) FILTER (WHERE c.id_category IS NOT NULL),
-         '[]'
-       ) AS categories
-     FROM books b
-     LEFT JOIN book_categories bc ON b.id_book = bc.id_book
-     LEFT JOIN categories c ON bc.id_category = c.id_category
-     WHERE b.id_book = $1 AND b.id_user = $2
-     GROUP BY b.id_book`,
-    [idBook, idUser]
-  );
+const fetchBookByIdWithRelations = async (
+  idBook,
+  idUser,
+  includeReview = false
+) => {
+  const include = [
+    {
+      model: Category,
+      as: 'categories',
+      attributes: ['id_category', 'nama_kategori'],
+      through: { attributes: [] },
+    },
+  ];
 
-  return result.rows[0] || null;
+  if (includeReview) {
+    include.push({
+      model: Review,
+      as: 'review',
+      attributes: ['id_review', 'rating', 'ulasan', 'tanggal_ulasan', 'id_book'],
+    });
+  }
+
+  const book = await Book.findOne({
+    where: { id_book: idBook, id_user: idUser },
+    include,
+  });
+
+  if (!book) return null;
+
+  const formatted = formatBookResponse(book);
+  if (includeReview) {
+    formatted.review = formatted.review || null;
+  }
+  return formatted;
 };
 
-const syncBookCategories = async (client, idBook, idUser, categoryIds) => {
-  await client.query('DELETE FROM book_categories WHERE id_book = $1', [idBook]);
+const syncBookCategories = async (
+  bookInstance,
+  idUser,
+  categoryIds,
+  transaction
+) => {
+  if (categoryIds === undefined) return;
 
-  if (!categoryIds || categoryIds.length === 0) return;
+  if (categoryIds.length === 0) {
+    await bookInstance.setCategories([], { transaction });
+    return;
+  }
 
-  const ownedCategories = await client.query(
-    `SELECT id_category
-     FROM categories
-     WHERE id_user = $1 AND id_category = ANY($2::int[])`,
-    [idUser, categoryIds]
-  );
+  const ownedCategories = await Category.findAll({
+    where: {
+      id_user: idUser,
+      id_category: { [Op.in]: categoryIds },
+    },
+    transaction,
+  });
 
-  if (ownedCategories.rows.length !== categoryIds.length) {
-    const err = new Error('Terdapat kategori yang tidak ditemukan atau bukan milik akun ini');
+  if (ownedCategories.length !== categoryIds.length) {
+    const err = new Error(
+      'Terdapat kategori yang tidak ditemukan atau bukan milik akun ini'
+    );
     err.statusCode = 400;
     throw err;
   }
 
-  for (const idCategory of categoryIds) {
-    await client.query(
-      `INSERT INTO book_categories (id_book, id_category)
-       VALUES ($1, $2)
-       ON CONFLICT (id_book, id_category) DO NOTHING`,
-      [idBook, idCategory]
-    );
-  }
+  await bookInstance.setCategories(ownedCategories, { transaction });
 };
 
 const searchGoogleBooks = async (req, res, next) => {
@@ -278,8 +306,7 @@ const getBooks = async (req, res, next) => {
     const status =
       typeof req.query.status === 'string' ? req.query.status.trim() : '';
 
-    const params = [req.user.id_user];
-    const conditions = ['b.id_user = $1'];
+    const where = { id_user: req.user.id_user };
 
     if (status && status.toLowerCase() !== 'all') {
       if (!VALID_STATUSES.includes(status)) {
@@ -288,58 +315,32 @@ const getBooks = async (req, res, next) => {
           message: `Filter status harus salah satu dari: ${VALID_STATUSES.join(', ')}`,
         });
       }
-      params.push(status);
-      conditions.push(`b.status_baca = $${params.length}`);
+      where.status_baca = status;
     }
 
     if (search) {
-      params.push(`%${search}%`);
-      conditions.push(
-        `(b.judul ILIKE $${params.length} OR b.penulis ILIKE $${params.length})`
-      );
+      where[Op.or] = [
+        { judul: { [Op.iLike]: `%${search}%` } },
+        { penulis: { [Op.iLike]: `%${search}%` } },
+      ];
     }
 
-    const result = await db.query(
-      `SELECT
-         b.id_book,
-         b.judul,
-         b.penulis,
-         b.penerbit,
-         b.tahun_terbit,
-         b.jumlah_halaman,
-         b.bahasa,
-         b.status_baca,
-         b.cover_url,
-         TO_CHAR(b.tanggal_selesai, 'YYYY-MM-DD') AS tanggal_selesai,
-         b.halaman_terakhir,
-         b.id_user,
-         CASE
-           WHEN b.jumlah_halaman > 0
-           THEN LEAST(100, ROUND((b.halaman_terakhir::numeric / b.jumlah_halaman) * 100)::int)
-           ELSE 0
-         END AS persentase_progres,
-         COALESCE(
-           json_agg(
-             json_build_object(
-               'id_category', c.id_category,
-               'nama_kategori', c.nama_kategori
-             )
-             ORDER BY c.nama_kategori
-           ) FILTER (WHERE c.id_category IS NOT NULL),
-           '[]'
-         ) AS categories
-       FROM books b
-       LEFT JOIN book_categories bc ON b.id_book = bc.id_book
-       LEFT JOIN categories c ON bc.id_category = c.id_category
-       WHERE ${conditions.join(' AND ')}
-       GROUP BY b.id_book
-       ORDER BY b.id_book DESC`,
-      params
-    );
+    const books = await Book.findAll({
+      where,
+      include: [
+        {
+          model: Category,
+          as: 'categories',
+          attributes: ['id_category', 'nama_kategori'],
+          through: { attributes: [] },
+        },
+      ],
+      order: [['id_book', 'DESC']],
+    });
 
     return res.status(200).json({
       success: true,
-      data: result.rows,
+      data: books.map(formatBookResponse),
     });
   } catch (err) {
     return next(err);
@@ -356,7 +357,11 @@ const getBookById = async (req, res, next) => {
       });
     }
 
-    const book = await fetchBookByIdWithRelations(db, idBook, req.user.id_user);
+    const book = await fetchBookByIdWithRelations(
+      idBook,
+      req.user.id_user,
+      true
+    );
     if (!book) {
       return res.status(404).json({
         success: false,
@@ -364,24 +369,9 @@ const getBookById = async (req, res, next) => {
       });
     }
 
-    const reviewResult = await db.query(
-      `SELECT
-         id_review,
-         rating,
-         ulasan,
-         TO_CHAR(tanggal_ulasan, 'YYYY-MM-DD') AS tanggal_ulasan,
-         id_book
-       FROM reviews
-       WHERE id_book = $1`,
-      [idBook]
-    );
-
     return res.status(200).json({
       success: true,
-      data: {
-        ...book,
-        review: reviewResult.rows[0] || null,
-      },
+      data: book,
     });
   } catch (err) {
     return next(err);
@@ -398,56 +388,42 @@ const createBook = async (req, res, next) => {
   }
 
   const input = validation.data;
-  const client = await db.getClient();
+  const transaction = await sequelize.transaction();
 
   try {
-    await client.query('BEGIN');
-
-    const insertResult = await client.query(
-      `INSERT INTO books (
-         judul,
-         penulis,
-         penerbit,
-         tahun_terbit,
-         jumlah_halaman,
-         bahasa,
-         status_baca,
-         cover_url,
-         tanggal_selesai,
-         halaman_terakhir,
-         id_user
-       )
-       VALUES (
-         $1, $2, $3, $4, $5, $6, $7::varchar, $8,
-         CASE WHEN $7::varchar = 'Completed' THEN CURRENT_DATE ELSE NULL END,
-         $9, $10
-       )
-       RETURNING id_book`,
-      [
-        input.judul,
-        input.penulis,
-        input.penerbit,
-        input.tahun_terbit,
-        input.jumlah_halaman,
-        input.bahasa,
-        input.status_baca,
-        input.cover_url,
-        input.halaman_terakhir,
-        req.user.id_user,
-      ]
+    const createdBookInstance = await Book.create(
+      {
+        judul: input.judul,
+        penulis: input.penulis,
+        penerbit: input.penerbit,
+        tahun_terbit: input.tahun_terbit,
+        jumlah_halaman: input.jumlah_halaman,
+        bahasa: input.bahasa,
+        status_baca: input.status_baca,
+        cover_url: input.cover_url,
+        tanggal_selesai:
+          input.status_baca === 'Completed'
+            ? sequelize.literal('CURRENT_DATE')
+            : null,
+        halaman_terakhir: input.halaman_terakhir,
+        id_user: req.user.id_user,
+      },
+      { transaction }
     );
 
-    const newBookId = insertResult.rows[0].id_book;
-
     if (input.category_ids !== undefined) {
-      await syncBookCategories(client, newBookId, req.user.id_user, input.category_ids);
+      await syncBookCategories(
+        createdBookInstance,
+        req.user.id_user,
+        input.category_ids,
+        transaction
+      );
     }
 
-    await client.query('COMMIT');
+    await transaction.commit();
 
     const createdBook = await fetchBookByIdWithRelations(
-      db,
-      newBookId,
+      createdBookInstance.id_book,
       req.user.id_user
     );
 
@@ -457,10 +433,8 @@ const createBook = async (req, res, next) => {
       data: createdBook,
     });
   } catch (err) {
-    await client.query('ROLLBACK');
+    await transaction.rollback();
     return next(err);
-  } finally {
-    client.release();
   }
 };
 
@@ -482,67 +456,58 @@ const updateBook = async (req, res, next) => {
   }
 
   const input = validation.data;
-  const client = await db.getClient();
+  const transaction = await sequelize.transaction();
 
   try {
-    await client.query('BEGIN');
+    const existingBook = await Book.findOne({
+      where: { id_book: idBook, id_user: req.user.id_user },
+      transaction,
+    });
 
-    const existingResult = await client.query(
-      `SELECT id_book
-       FROM books
-       WHERE id_book = $1 AND id_user = $2`,
-      [idBook, req.user.id_user]
-    );
-
-    if (existingResult.rows.length === 0) {
-      await client.query('ROLLBACK');
+    if (!existingBook) {
+      await transaction.rollback();
       return res.status(404).json({
         success: false,
         message: 'Buku tidak ditemukan',
       });
     }
 
-    await client.query(
-      `UPDATE books
-       SET
-         judul = $1,
-         penulis = $2,
-         penerbit = $3,
-         tahun_terbit = $4,
-         jumlah_halaman = $5,
-         bahasa = $6,
-         status_baca = $7::varchar,
-         cover_url = $8,
-         tanggal_selesai = CASE
-           WHEN $7::varchar <> 'Completed' THEN NULL
-           WHEN status_baca = 'Completed' AND tanggal_selesai IS NOT NULL THEN tanggal_selesai
-           ELSE CURRENT_DATE
-         END,
-         halaman_terakhir = $9
-       WHERE id_book = $10 AND id_user = $11`,
-      [
-        input.judul,
-        input.penulis,
-        input.penerbit,
-        input.tahun_terbit,
-        input.jumlah_halaman,
-        input.bahasa,
-        input.status_baca,
-        input.cover_url,
-        input.halaman_terakhir,
-        idBook,
-        req.user.id_user,
-      ]
+    let tanggalSelesai = null;
+    if (input.status_baca === 'Completed') {
+      tanggalSelesai =
+        existingBook.status_baca === 'Completed' && existingBook.tanggal_selesai
+          ? existingBook.tanggal_selesai
+          : sequelize.literal('CURRENT_DATE');
+    }
+
+    await existingBook.update(
+      {
+        judul: input.judul,
+        penulis: input.penulis,
+        penerbit: input.penerbit,
+        tahun_terbit: input.tahun_terbit,
+        jumlah_halaman: input.jumlah_halaman,
+        bahasa: input.bahasa,
+        status_baca: input.status_baca,
+        cover_url: input.cover_url,
+        tanggal_selesai: tanggalSelesai,
+        halaman_terakhir: input.halaman_terakhir,
+      },
+      { transaction }
     );
 
     if (input.category_ids !== undefined) {
-      await syncBookCategories(client, idBook, req.user.id_user, input.category_ids);
+      await syncBookCategories(
+        existingBook,
+        req.user.id_user,
+        input.category_ids,
+        transaction
+      );
     }
 
-    await client.query('COMMIT');
+    await transaction.commit();
 
     const updatedBook = await fetchBookByIdWithRelations(
-      db,
       idBook,
       req.user.id_user
     );
@@ -553,10 +518,8 @@ const updateBook = async (req, res, next) => {
       data: updatedBook,
     });
   } catch (err) {
-    await client.query('ROLLBACK');
+    await transaction.rollback();
     return next(err);
-  } finally {
-    client.release();
   }
 };
 
@@ -569,48 +532,48 @@ const deleteBook = async (req, res, next) => {
     });
   }
 
-  const client = await db.getClient();
+  const transaction = await sequelize.transaction();
   try {
-    await client.query('BEGIN');
+    const existingBook = await Book.findOne({
+      where: { id_book: idBook, id_user: req.user.id_user },
+      attributes: ['id_book', 'judul'],
+      transaction,
+    });
 
-    const filesResult = await client.query(
-      `SELECT j.file_path
-       FROM journal_entries j
-       INNER JOIN books b ON j.id_book = b.id_book
-       WHERE b.id_book = $1 AND b.id_user = $2 AND j.file_path IS NOT NULL`,
-      [idBook, req.user.id_user]
-    );
-
-    const deleteResult = await client.query(
-      `DELETE FROM books
-       WHERE id_book = $1 AND id_user = $2
-       RETURNING id_book, judul`,
-      [idBook, req.user.id_user]
-    );
-
-    if (deleteResult.rows.length === 0) {
-      await client.query('ROLLBACK');
+    if (!existingBook) {
+      await transaction.rollback();
       return res.status(404).json({
         success: false,
         message: 'Buku tidak ditemukan',
       });
     }
 
-    await client.query('COMMIT');
+    const journalFiles = await JournalEntry.findAll({
+      where: {
+        id_book: idBook,
+        file_path: { [Op.ne]: null },
+      },
+      attributes: ['file_path'],
+      transaction,
+    });
+
+    const deletedData = {
+      id_book: existingBook.id_book,
+      judul: existingBook.judul,
+      deleted_file_paths: journalFiles.map((j) => j.file_path),
+    };
+
+    await existingBook.destroy({ transaction });
+    await transaction.commit();
 
     return res.status(200).json({
       success: true,
       message: 'Buku berhasil dihapus',
-      data: {
-        ...deleteResult.rows[0],
-        deleted_file_paths: filesResult.rows.map((r) => r.file_path),
-      },
+      data: deletedData,
     });
   } catch (err) {
-    await client.query('ROLLBACK');
+    await transaction.rollback();
     return next(err);
-  } finally {
-    client.release();
   }
 };
 

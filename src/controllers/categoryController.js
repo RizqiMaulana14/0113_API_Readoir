@@ -1,4 +1,5 @@
-const db = require('../config/db');
+const { Op } = require('sequelize');
+const { Category, Book, sequelize } = require('../models');
 
 const parsePositiveInt = (value) => {
   const num = Number(value);
@@ -10,31 +11,37 @@ const getCategories = async (req, res, next) => {
     const search =
       typeof req.query.search === 'string' ? req.query.search.trim() : '';
 
-    const params = [req.user.id_user];
-    let whereClause = 'c.id_user = $1';
-
+    const where = { id_user: req.user.id_user };
     if (search) {
-      params.push(`%${search}%`);
-      whereClause += ` AND c.nama_kategori ILIKE $${params.length}`;
+      where.nama_kategori = { [Op.iLike]: `%${search}%` };
     }
 
-    const result = await db.query(
-      `SELECT
-         c.id_category,
-         c.nama_kategori,
-         c.id_user,
-         COUNT(bc.id_book)::int AS jumlah_buku
-       FROM categories c
-       LEFT JOIN book_categories bc ON c.id_category = bc.id_category
-       WHERE ${whereClause}
-       GROUP BY c.id_category, c.nama_kategori, c.id_user
-       ORDER BY LOWER(c.nama_kategori) ASC`,
-      params
-    );
+    const categories = await Category.findAll({
+      where,
+      include: [
+        {
+          model: Book,
+          as: 'books',
+          attributes: ['id_book'],
+          through: { attributes: [] },
+        },
+      ],
+      order: [[sequelize.fn('LOWER', sequelize.col('Category.nama_kategori')), 'ASC']],
+    });
+
+    const data = categories.map((cat) => {
+      const json = cat.toJSON();
+      return {
+        id_category: json.id_category,
+        nama_kategori: json.nama_kategori,
+        id_user: json.id_user,
+        jumlah_buku: Array.isArray(json.books) ? json.books.length : 0,
+      };
+    });
 
     return res.status(200).json({
       success: true,
-      data: result.rows,
+      data,
     });
   } catch (err) {
     return next(err);
@@ -51,47 +58,45 @@ const getCategoryById = async (req, res, next) => {
       });
     }
 
-    const categoryResult = await db.query(
-      `SELECT id_category, nama_kategori, id_user
-       FROM categories
-       WHERE id_category = $1 AND id_user = $2`,
-      [idCategory, req.user.id_user]
-    );
+    const category = await Category.findOne({
+      where: { id_category: idCategory, id_user: req.user.id_user },
+      attributes: ['id_category', 'nama_kategori', 'id_user'],
+      include: [
+        {
+          model: Book,
+          as: 'books',
+          where: { id_user: req.user.id_user },
+          required: false,
+          attributes: [
+            'id_book',
+            'judul',
+            'penulis',
+            'penerbit',
+            'tahun_terbit',
+            'jumlah_halaman',
+            'bahasa',
+            'status_baca',
+            'cover_url',
+            'tanggal_selesai',
+            'halaman_terakhir',
+            'id_user',
+          ],
+          through: { attributes: [] },
+        },
+      ],
+      order: [[{ model: Book, as: 'books' }, 'id_book', 'DESC']],
+    });
 
-    if (categoryResult.rows.length === 0) {
+    if (!category) {
       return res.status(404).json({
         success: false,
         message: 'Kategori tidak ditemukan',
       });
     }
 
-    const booksResult = await db.query(
-      `SELECT
-         b.id_book,
-         b.judul,
-         b.penulis,
-         b.penerbit,
-         b.tahun_terbit,
-         b.jumlah_halaman,
-         b.bahasa,
-         b.status_baca,
-         b.cover_url,
-         TO_CHAR(b.tanggal_selesai, 'YYYY-MM-DD') AS tanggal_selesai,
-         b.halaman_terakhir,
-         b.id_user
-       FROM books b
-       INNER JOIN book_categories bc ON b.id_book = bc.id_book
-       WHERE bc.id_category = $1 AND b.id_user = $2
-       ORDER BY b.id_book DESC`,
-      [idCategory, req.user.id_user]
-    );
-
     return res.status(200).json({
       success: true,
-      data: {
-        ...categoryResult.rows[0],
-        books: booksResult.rows,
-      },
+      data: category.toJSON(),
     });
   } catch (err) {
     return next(err);
@@ -119,37 +124,44 @@ const createCategory = async (req, res, next) => {
       });
     }
 
-    const duplicate = await db.query(
-      `SELECT id_category
-       FROM categories
-       WHERE id_user = $1 AND LOWER(nama_kategori) = LOWER($2)`,
-      [req.user.id_user, namaKategori]
-    );
+    const duplicate = await Category.findOne({
+      where: {
+        id_user: req.user.id_user,
+        [Op.and]: sequelize.where(
+          sequelize.fn('LOWER', sequelize.col('nama_kategori')),
+          namaKategori.toLowerCase()
+        ),
+      },
+      attributes: ['id_category'],
+    });
 
-    if (duplicate.rows.length > 0) {
+    if (duplicate) {
       return res.status(409).json({
         success: false,
         message: 'Nama kategori sudah ada',
       });
     }
 
-    const result = await db.query(
-      `INSERT INTO categories (nama_kategori, id_user)
-       VALUES ($1, $2)
-       RETURNING id_category, nama_kategori, id_user`,
-      [namaKategori, req.user.id_user]
-    );
+    const created = await Category.create({
+      nama_kategori: namaKategori,
+      id_user: req.user.id_user,
+    });
 
     return res.status(201).json({
       success: true,
       message: 'Kategori berhasil ditambahkan',
       data: {
-        ...result.rows[0],
+        id_category: created.id_category,
+        nama_kategori: created.nama_kategori,
+        id_user: created.id_user,
         jumlah_buku: 0,
       },
     });
   } catch (err) {
-    if (err.code === '23505') {
+    if (
+      err.name === 'SequelizeUniqueConstraintError' ||
+      (err.parent && err.parent.code === '23505')
+    ) {
       return res.status(409).json({
         success: false,
         message: 'Nama kategori sudah ada',
@@ -188,49 +200,52 @@ const updateCategory = async (req, res, next) => {
       });
     }
 
-    const existing = await db.query(
-      `SELECT id_category
-       FROM categories
-       WHERE id_category = $1 AND id_user = $2`,
-      [idCategory, req.user.id_user]
-    );
+    const existing = await Category.findOne({
+      where: { id_category: idCategory, id_user: req.user.id_user },
+    });
 
-    if (existing.rows.length === 0) {
+    if (!existing) {
       return res.status(404).json({
         success: false,
         message: 'Kategori tidak ditemukan',
       });
     }
 
-    const duplicate = await db.query(
-      `SELECT id_category
-       FROM categories
-       WHERE id_user = $1 AND LOWER(nama_kategori) = LOWER($2) AND id_category <> $3`,
-      [req.user.id_user, namaKategori, idCategory]
-    );
+    const duplicate = await Category.findOne({
+      where: {
+        id_user: req.user.id_user,
+        id_category: { [Op.ne]: idCategory },
+        [Op.and]: sequelize.where(
+          sequelize.fn('LOWER', sequelize.col('nama_kategori')),
+          namaKategori.toLowerCase()
+        ),
+      },
+      attributes: ['id_category'],
+    });
 
-    if (duplicate.rows.length > 0) {
+    if (duplicate) {
       return res.status(409).json({
         success: false,
         message: 'Nama kategori sudah ada',
       });
     }
 
-    const result = await db.query(
-      `UPDATE categories
-       SET nama_kategori = $1
-       WHERE id_category = $2 AND id_user = $3
-       RETURNING id_category, nama_kategori, id_user`,
-      [namaKategori, idCategory, req.user.id_user]
-    );
+    await existing.update({ nama_kategori: namaKategori });
 
     return res.status(200).json({
       success: true,
       message: 'Kategori berhasil diperbarui',
-      data: result.rows[0],
+      data: {
+        id_category: existing.id_category,
+        nama_kategori: existing.nama_kategori,
+        id_user: existing.id_user,
+      },
     });
   } catch (err) {
-    if (err.code === '23505') {
+    if (
+      err.name === 'SequelizeUniqueConstraintError' ||
+      (err.parent && err.parent.code === '23505')
+    ) {
       return res.status(409).json({
         success: false,
         message: 'Nama kategori sudah ada',
@@ -250,24 +265,28 @@ const deleteCategory = async (req, res, next) => {
       });
     }
 
-    const result = await db.query(
-      `DELETE FROM categories
-       WHERE id_category = $1 AND id_user = $2
-       RETURNING id_category, nama_kategori`,
-      [idCategory, req.user.id_user]
-    );
+    const existing = await Category.findOne({
+      where: { id_category: idCategory, id_user: req.user.id_user },
+    });
 
-    if (result.rows.length === 0) {
+    if (!existing) {
       return res.status(404).json({
         success: false,
         message: 'Kategori tidak ditemukan',
       });
     }
 
+    const deletedData = {
+      id_category: existing.id_category,
+      nama_kategori: existing.nama_kategori,
+    };
+
+    await existing.destroy();
+
     return res.status(200).json({
       success: true,
       message: 'Kategori berhasil dihapus',
-      data: result.rows[0],
+      data: deletedData,
     });
   } catch (err) {
     return next(err);
