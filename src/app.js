@@ -1,6 +1,6 @@
 const express = require('express');
 const cors = require('cors');
-const db = require('./config/db');
+const { sequelize } = require('./models');
 const authRoutes = require('./routes/authRoutes');
 const categoryRoutes = require('./routes/categoryRoutes');
 const bookRoutes = require('./routes/bookRoutes');
@@ -20,7 +20,7 @@ app.get('/', (req, res) => {
 
 app.get('/api/health', async (req, res) => {
   try {
-    await db.query('SELECT 1');
+    await sequelize.authenticate();
     return res.json({
       success: true,
       status: 'ok',
