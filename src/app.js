@@ -4,6 +4,10 @@ const { sequelize } = require('./models');
 const authRoutes = require('./routes/authRoutes');
 const categoryRoutes = require('./routes/categoryRoutes');
 const bookRoutes = require('./routes/bookRoutes');
+const readingSessionRoutes = require('./routes/readingSessionRoutes');
+const journalRoutes = require('./routes/journalRoutes');
+const reviewRoutes = require('./routes/reviewRoutes');
+const statisticsRoutes = require('./routes/statisticsRoutes');
 const { notFoundHandler, errorHandler } = require('./middlewares/errorMiddleware');
 
 const app = express();
@@ -39,6 +43,10 @@ app.get('/api/health', async (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/books', bookRoutes);
+app.use('/api/reading-sessions', readingSessionRoutes);
+app.use('/api/journals', journalRoutes);
+app.use('/api/reviews', reviewRoutes);
+app.use('/api/statistics', statisticsRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
