@@ -19,8 +19,8 @@ Backend layanan REST API untuk aplikasi Android **Readoir** (*Personal Digital L
 └── src/
     ├── app.js
     ├── config/
-    │   └── db.js                  # Koneksi Sequelize ke PostgreSQL
-    ├── models/                    # 7 model Sequelize sesuai Kamus Data SRS
+    │   └── db.js
+    ├── models/
     │   ├── index.js
     │   ├── user.js
     │   ├── book.js
@@ -32,14 +32,22 @@ Backend layanan REST API untuk aplikasi Android **Readoir** (*Personal Digital L
     ├── controllers/
     │   ├── authController.js
     │   ├── bookController.js
-    │   └── categoryController.js
+    │   ├── categoryController.js
+    │   ├── readingSessionController.js
+    │   ├── journalController.js
+    │   ├── reviewController.js
+    │   └── statisticsController.js
     ├── middlewares/
     │   ├── authMiddleware.js
     │   └── errorMiddleware.js
     ├── routes/
     │   ├── authRoutes.js
     │   ├── bookRoutes.js
-    │   └── categoryRoutes.js
+    │   ├── categoryRoutes.js
+    │   ├── readingSessionRoutes.js
+    │   ├── journalRoutes.js
+    │   ├── reviewRoutes.js
+    │   └── statisticsRoutes.js
     └── utils/
         └── jwt.js
 ```
@@ -86,6 +94,31 @@ Backend layanan REST API untuk aplikasi Android **Readoir** (*Personal Digital L
 - `PUT /api/books/:id` — ubah informasi/status buku & sinkronisasi kategori
 - `DELETE /api/books/:id` — hapus buku beserta cascade ke data turunannya & `deleted_file_paths`
 
+### Reading Tracker (`/api/reading-sessions`) *(Protected)*
+- `GET /api/reading-sessions?search=...&id_book=...` — daftar riwayat membaca + pencarian judul buku/tanggal
+- `GET /api/reading-sessions/:id` — detail sesi membaca beserta buku terkait
+- `POST /api/reading-sessions` — tambah sesi membaca + sinkronisasi otomatis `halaman_terakhir`, `status_baca`, dan `tanggal_selesai` pada buku
+- `PUT /api/reading-sessions/:id` — ubah sesi membaca + hitung ulang progres buku
+- `DELETE /api/reading-sessions/:id` — hapus sesi membaca + hitung ulang progres buku
+
+### Reading Journal (`/api/journals`) *(Protected)*
+- `GET /api/journals?search=...&id_book=...` — daftar jurnal membaca + pencarian judul/isi catatan
+- `GET /api/journals/:id` — detail catatan jurnal beserta buku terkait
+- `POST /api/journals` — tambah jurnal baru (kutipan, halaman kutipan, `file_path` lokal)
+- `PUT /api/journals/:id` — ubah jurnal + mengembalikan `replaced_file_path` bila lampiran diganti
+- `DELETE /api/journals/:id` — hapus jurnal + mengembalikan `deleted_file_path`
+
+### Rating & Review (`/api/reviews`) *(Protected)*
+- `GET /api/reviews/unreviewed-books` — daftar buku milik user yang belum memiliki ulasan
+- `GET /api/reviews?search=...` — daftar rating & ulasan + pencarian judul buku/isi ulasan
+- `GET /api/reviews/:id` — detail rating & ulasan
+- `POST /api/reviews` — tambah rating (1–10) & ulasan (*One-to-One* per buku)
+- `PUT /api/reviews/:id` — ubah skor rating & ulasan
+- `DELETE /api/reviews/:id` — hapus ulasan buku
+
+### Reading Statistics (`/api/statistics`) *(Protected)*
+- `GET /api/statistics?period=week|month|year|all` — ringkasan metrik, rata-rata halaman/hari (zero-state safe), tren bulanan, distribusi kategori, dan buku rating tertinggi
+
 ---
 
 ## 5. Progress Mingguan (Weekly Progress)
@@ -106,4 +139,15 @@ Berikut adalah linimasa pengembangan backend **Readoir API** berdasarkan riwayat
 
 ### 📅 Minggu 13 (10 Desember – 16 Desember 2026)
 - **Implementasi Modul Category Management & Digital Library** (`bf54d35`, `9273f89`, `b375bd2`) : Pembuatan endpoint CRUDS `categories` (`categoryController.js`, `categoryRoutes.js`), CRUDS `books` beserta relasi `book_categories` dan integrasi proxy **Google Books API** (`bookController.js`, `bookRoutes.js`), serta pemasangan route pada `src/app.js`.
-- **Migrasi Lapisan Database ke Sequelize ORM** (`a39b01b`, `400b4ca`): Migrasi koneksi database dan query dari raw SQL (`pg` Pool) ke **Sequelize ORM**, penambahan 7 model Sequelize (`src/models/`) sesuai Kamus Data SRS, refaktor `authController`, `categoryController`, `bookController`, pembaruan `errorMiddleware` & `/api/health`, serta pembaruan `README.md`.
+- **Migrasi Lapisan Database ke Sequelize ORM** (`a39b01b`, `400b4ca`) : Migrasi koneksi database dan query dari raw SQL (`pg` Pool) ke **Sequelize ORM**, penambahan 7 model Sequelize (`src/models/`) sesuai Kamus Data SRS, refaktor `authController`, `categoryController`, dan `bookController`.
+- **Dokumentasi & Progress Mingguan** (`0c72456`, `4e30cbc`) : Pembaruan `README.md` dan pencatatan progres mingguan.
+
+### 📅 Minggu 14 (17 Desember – 23 Desember 2026)
+- **Pembaruan Dokumentasi Migrasi Sequelize** (`4af69ff`) : Pembaruan `README.md` untuk menyesuaikan dokumentasi proyek setelah migrasi ke Sequelize ORM beserta pencatatan progres mingguan.
+- **Implementasi Modul Reading Journal** (`c9239df`) : Pembuatan endpoint CRUDS `/api/journals` (`journalController.js`, `journalRoutes.js`) dengan pencarian judul/isi catatan serta pengembalian metadata `replaced_file_path` dan `deleted_file_path` untuk sinkronisasi pembersihan file lokal di aplikasi mobile.
+- **Implementasi Modul Rating & Review** (`867c982`) : Pembuatan endpoint CRUDS `/api/reviews` (`reviewController.js`, `reviewRoutes.js`) termasuk `GET /api/reviews/unreviewed-books`, validasi rentang skor 1–10, dan aturan *One-to-One* per buku.
+- **Implementasi Modul Reading Tracker** (`3e6f16d`) : Pembuatan endpoint CRUDS `/api/reading-sessions` (`readingSessionController.js`, `readingSessionRoutes.js`) dengan perhitungan ulang progres baca transaksional (`recalculateBookProgress`) untuk sinkronisasi otomatis `halaman_terakhir`, `status_baca`, dan `tanggal_selesai` pada buku.
+
+### 📅 Minggu 15 (24 Desember – 30 Desember 2026)
+- **Implementasi Modul Reading Statistics** (`f385645`) : Pembuatan endpoint `GET /api/statistics` (`statisticsController.js`, `statisticsRoutes.js`) dengan filter periode (`week`, `month`, `year`, `all`), perhitungan rata-rata halaman/hari aman *zero-state*, tren bulanan, distribusi kategori, dan daftar buku rating tertinggi.
+- **Integrasi Route Modul pada Server** (`2acfc6c`) : Pendaftaran route `readingSessionRoutes`, `journalRoutes`, `reviewRoutes`, dan `statisticsRoutes` pada `src/app.js` sehingga seluruh 7 modul REST API aktif.
