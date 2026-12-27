@@ -1,6 +1,8 @@
 const { Op } = require('sequelize');
 const { Category, Book, sequelize } = require('../models');
 
+const HAS_LETTER_REGEX = /\p{L}/u;
+
 const parsePositiveInt = (value) => {
   const num = Number(value);
   return Number.isInteger(num) && num > 0 ? num : null;
@@ -117,6 +119,13 @@ const createCategory = async (req, res, next) => {
       });
     }
 
+    if (namaKategori.length < 2 || !HAS_LETTER_REGEX.test(namaKategori)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Nama kategori minimal 2 karakter dan harus mengandung huruf',
+      });
+    }
+
     if (namaKategori.length > 100) {
       return res.status(400).json({
         success: false,
@@ -190,6 +199,13 @@ const updateCategory = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: 'Nama kategori wajib diisi',
+      });
+    }
+
+    if (namaKategori.length < 2 || !HAS_LETTER_REGEX.test(namaKategori)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Nama kategori minimal 2 karakter dan harus mengandung huruf',
       });
     }
 

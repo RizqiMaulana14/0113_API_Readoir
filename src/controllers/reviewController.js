@@ -171,6 +171,12 @@ const createReview = async (req, res, next) => {
     }
 
     const ulasan = trimOrNull(req.body.ulasan);
+    if (ulasan && ulasan.length > 5000) {
+      return res.status(400).json({
+        success: false,
+        message: 'Teks ulasan maksimal 5.000 karakter',
+      });
+    }
 
     const book = await Book.findOne({
       where: { id_book: idBook, id_user: req.user.id_user },
@@ -243,6 +249,12 @@ const updateReview = async (req, res, next) => {
     }
 
     const ulasan = trimOrNull(req.body.ulasan);
+    if (ulasan && ulasan.length > 5000) {
+      return res.status(400).json({
+        success: false,
+        message: 'Teks ulasan maksimal 5.000 karakter',
+      });
+    }
 
     const existing = await fetchReviewByIdForUser(idReview, req.user.id_user);
     if (!existing) {

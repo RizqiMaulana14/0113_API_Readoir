@@ -2,6 +2,13 @@ const { Op } = require('sequelize');
 const { JournalEntry, Book } = require('../models');
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const HAS_ALNUM_REGEX = /[\p{L}\p{N}]/u;
+
+const isValidDateString = (value) => {
+  if (typeof value !== 'string' || !DATE_REGEX.test(value.trim())) return false;
+  const date = new Date(`${value.trim()}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value.trim();
+};
 
 const parsePositiveInt = (value) => {
   const num = Number(value);
@@ -44,6 +51,9 @@ const validateJournalInput = (body, requireBookId = true) => {
   if (!judulJurnal) {
     return { error: 'Judul jurnal wajib diisi' };
   }
+  if (judulJurnal.length < 2 || !HAS_ALNUM_REGEX.test(judulJurnal)) {
+    return { error: 'Judul jurnal minimal 2 karakter dan mengandung huruf atau angka' };
+  }
   if (judulJurnal.length > 200) {
     return { error: 'Judul jurnal maksimal 200 karakter' };
   }
@@ -51,6 +61,12 @@ const validateJournalInput = (body, requireBookId = true) => {
   const isiCatatan = trimOrNull(body.isi_catatan);
   if (!isiCatatan) {
     return { error: 'Isi catatan jurnal wajib diisi' };
+  }
+  if (isiCatatan.length < 2) {
+    return { error: 'Isi catatan jurnal minimal 2 karakter' };
+  }
+  if (isiCatatan.length > 10000) {
+    return { error: 'Isi catatan jurnal maksimal 10.000 karakter' };
   }
 
   const kutipan = trimOrNull(body.kutipan);
@@ -62,6 +78,9 @@ const validateJournalInput = (body, requireBookId = true) => {
     body.halaman_kutipan !== null &&
     body.halaman_kutipan !== ''
   ) {
+    if (!kutipan) {
+      return { error: 'Isi teks kutipan terlebih dahulu jika ingin menyertakan nomor halaman kutipan' };
+    }
     const parsedPage = Number(body.halaman_kutipan);
     if (!Number.isInteger(parsedPage) || parsedPage <= 0) {
       return { error: 'Nomor halaman kutipan harus berupa angka bulat positif (> 0)' };
@@ -72,8 +91,11 @@ const validateJournalInput = (body, requireBookId = true) => {
   let tanggalDibuat = undefined;
   if (typeof body.tanggal_dibuat === 'string' && body.tanggal_dibuat.trim()) {
     const rawDate = body.tanggal_dibuat.trim();
-    if (!DATE_REGEX.test(rawDate)) {
-      return { error: 'Format tanggal dibuat harus YYYY-MM-DD' };
+    if (!isValidDateString(rawDate)) {
+      return { error: 'Format tanggal dibuat harus YYYY-MM-DD yang valid' };
+    }
+    if (rawDate > getTodayLocalString()) {
+      return { error: 'Tanggal dibuat tidak boleh melebihi hari ini' };
     }
     tanggalDibuat = rawDate;
   }

@@ -38,6 +38,9 @@ const validateSessionInput = (body, requireBookId = true) => {
   if (!isValidDateString(tanggalRaw)) {
     return { error: 'Format tanggal membaca harus YYYY-MM-DD yang valid' };
   }
+  if (tanggalRaw > getTodayLocalString()) {
+    return { error: 'Tanggal membaca tidak boleh melebihi hari ini' };
+  }
 
   const halamanAwal = Number(body.halaman_awal);
   const halamanAkhir = Number(body.halaman_akhir);
@@ -58,8 +61,8 @@ const validateSessionInput = (body, requireBookId = true) => {
     body.durasi_menit !== ''
   ) {
     const parsedDurasi = Number(body.durasi_menit);
-    if (!Number.isInteger(parsedDurasi) || parsedDurasi < 0) {
-      return { error: 'Durasi membaca harus berupa bilangan bulat >= 0 (menit)' };
+    if (!Number.isInteger(parsedDurasi) || parsedDurasi < 1 || parsedDurasi > 1440) {
+      return { error: 'Durasi membaca harus antara 1 hingga 1440 menit (maksimal 24 jam)' };
     }
     durasiMenit = parsedDurasi;
   }

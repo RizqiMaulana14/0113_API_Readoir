@@ -7,6 +7,7 @@ const {
 } = require('../utils/jwt');
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const HAS_LETTER_REGEX = /\p{L}/u;
 const BCRYPT_SALT_ROUNDS = 10;
 
 const register = async (req, res, next) => {
@@ -26,6 +27,13 @@ const register = async (req, res, next) => {
       });
     }
 
+    if (nama.length < 2 || !HAS_LETTER_REGEX.test(nama)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Nama lengkap minimal 2 karakter dan harus mengandung huruf',
+      });
+    }
+
     if (nama.length > 100) {
       return res.status(400).json({
         success: false,
@@ -36,7 +44,14 @@ const register = async (req, res, next) => {
     if (!EMAIL_REGEX.test(email) || email.length > 100) {
       return res.status(400).json({
         success: false,
-        message: 'Format alamat email tidak valid',
+        message: 'Format alamat email tidak valid atau melebihi 100 karakter',
+      });
+    }
+
+    if (!password.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password tidak boleh hanya berisi spasi',
       });
     }
 
@@ -44,6 +59,13 @@ const register = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: 'Password minimal 6 karakter',
+      });
+    }
+
+    if (password.length > 72) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password maksimal 72 karakter',
       });
     }
 
